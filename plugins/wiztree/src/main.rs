@@ -1,6 +1,6 @@
 #![windows_subsystem = "windows"]
 // wiztree [X:]  Disk usage treemap on the NTFS MFT (the same reader as rs-du, from winrust-common).
-// Click a folder: go in. Right click / Backspace: up. Click a file: show it in Explorer. Tab: next drive. F5: rescan. Esc: quit.
+// Click a folder: go in. Ctrl+Click: open in Explorer (or rust-explorer). Right click / Backspace: up. Click a file: show it in Explorer. Tab: next drive. F5: rescan. Esc: quit.
 // Needs admin (raw volume); starts itself elevated (UAC) when it is not.
 // shortcuts: one level of the tree at a time, the 300 biggest items; a folder's own index size is not counted (see common/src/mft.rs).
 use winrust_common::{t, tf};
@@ -60,6 +60,11 @@ thread_local! { static APP: RefCell<App> = RefCell::new(App { drive: 'C', cur: R
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
+}
+
+enum OpenAction {
+    OpenFolder(String),
+    RevealFile(String),
 }
 
 /// Squarified treemap: `items` (id, size) biggest first, laid out in the rectangle (x, y, w, h).
@@ -196,7 +201,7 @@ unsafe fn paint(hwnd: HWND) {
                 head = format!("{head}    {}", human(size));
                 foot = match a.hot.and_then(|n| a.cells.get(n)) {
                     Some((_, id)) => format!("{}    {}", path_of(&t.recs, *id, a.drive).0, human(t.tot[id])),
-                    None => t!("Щелчок: открыть папку / показать файл    ПКМ, Backspace: вверх    Tab: следующий диск    F5: обновить", "Click: open folder / show file    Right click, Backspace: up    Tab: next drive    F5: rescan", ja: "クリック: フォルダーを開く / ファイルを表示    右クリック、Backspace: 上へ    Tab: 次のドライブ    F5: 再スキャン", pt: "Clique: abrir pasta / mostrar arquivo    Botão direito, Backspace: subir    Tab: próxima unidade    F5: examinar de novo", zh: "单击：打开文件夹 / 定位文件    右键、Backspace：上一层    Tab：下一个磁盘    F5：重新扫描").into(),
+                    None => t!("Щелчок: открыть папку / показать файл    Ctrl+щелчок: открыть в проводнике    ПКМ, Backspace: вверх    Tab: следующий диск    F5: обновить", "Click: open folder / show file    Ctrl+Click: open in explorer    Right click, Backspace: up    Tab: next drive    F5: rescan", ja: "クリック: フォルダーを開く / ファイルを表示    Ctrl+クリック: エクスプローラーで開く    右クリック、Backspace: 上へ    Tab: 次のドライブ    F5: 再スキャン", pt: "Clique: abrir pasta / mostrar arquivo    Ctrl+Clique: abrir no explorador    Botão direito, Backspace: subir    Tab: próxima unidade    F5: examinar de novo", zh: "单击：打开文件夹 / 定位文件    Ctrl+单击：在资源管理器中打开    右键、Backspace：上一层    Tab：下一个磁盘    F5：重新扫描").into(),
                 };
             }
             text(&head, RECT { left: (12.0 * k) as i32, top: 0, right: w - 12, bottom: top }, ACCENT, one);
@@ -257,20 +262,30 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 0
             }
             WM_LBUTTONDOWN => {
+                let ctrl = wp & 8 != 0; // MK_CONTROL
                 let act = APP.with_borrow_mut(|a| {
                     let id = a.hot.and_then(|n| a.cells.get(n))?.1;
                     let t = a.tree.as_ref()?;
                     if t.recs[&id].dir {
-                        let p = None;
-                        (a.cur, a.hot) = (id, None);
-                        p
+                        let path = path_of(&t.recs, id, a.drive).0;
+                        if ctrl {
+                            // Ctrl+left click: open folder in explorer / rust-explorer
+                            Some(OpenAction::OpenFolder(path))
+                        } else {
+                            // Normal click: go in folder
+                            (a.cur, a.hot) = (id, None);
+                            None
+                        }
                     } else {
-                        Some(path_of(&t.recs, id, a.drive).0)
+                        // Click file: show it in Explorer
+                        Some(OpenAction::RevealFile(path_of(&t.recs, id, a.drive).0))
                     }
                 });
-                if let Some(p) = act {
-                    // show the file in Explorer (delete it from there)
-                    winrust_common::reveal(&p);
+                if let Some(act) = act {
+                    match act {
+                        OpenAction::OpenFolder(p) => winrust_common::open_folder(&p),
+                        OpenAction::RevealFile(p) => winrust_common::reveal(&p),
+                    }
                 }
                 InvalidateRect(hwnd, null(), 0);
                 0
