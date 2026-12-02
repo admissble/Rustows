@@ -42,13 +42,26 @@ pub fn utf8_console() {
     }
 }
 
+/// Path to the installed rust-explorer executable, if present under %ProgramFiles%\rust-explorer.
+pub fn rust_explorer_path() -> Option<PathBuf> {
+    std::env::var_os("ProgramFiles").map(|pf| PathBuf::from(pf).join(r"rust-explorer\rust-explorer.exe")).filter(|p| p.is_file())
+}
+
 /// "Show in folder": opens `path`'s folder with the file selected in the installed rust-explorer, else in Windows Explorer.
 pub fn reveal(path: &str) {
+    open_with_shell(format!("/select,\"{path}\""))
+}
+
+/// Open a folder window in rust-explorer (if installed) or Windows Explorer.
+pub fn open_folder(path: &str) {
+    open_with_shell(format!("\"{path}\""))
+}
+
+fn open_with_shell(arg: String) {
     use std::{os::windows::process::CommandExt, process::Command};
-    let rx = std::env::var_os("ProgramFiles").map(|pf| PathBuf::from(pf).join(r"rust-explorer\rust-explorer.exe")).filter(|p| p.is_file());
-    let _ = match rx {
-        Some(rx) => Command::new(rx).raw_arg(format!("/select,\"{path}\"")).spawn(),
-        None => Command::new("explorer.exe").raw_arg(format!("/select,\"{path}\"")).spawn(),
+    let _ = match rust_explorer_path() {
+        Some(rx) => Command::new(rx).raw_arg(arg).spawn(),
+        None => Command::new("explorer.exe").raw_arg(arg).spawn(),
     };
 }
 
